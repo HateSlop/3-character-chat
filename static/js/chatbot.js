@@ -46,14 +46,8 @@ async function sendMessage(isInitial = false) {
     removeMessage(loadingId);
 
     // 응답 파싱
-    let replyText, imagePath;
-    if (typeof data.reply === "object" && data.reply !== null) {
-      replyText = data.reply.reply || data.reply;
-      imagePath = data.reply.image || null;
-    } else {
-      replyText = data.reply;
-      imagePath = null;
-    }
+    const replyText = data.reply || "응답을 받지 못했습니다.";
+    const imagePath = data.image ? `/static/images/chatbot/${data.image}` : null;
 
     appendMessage("bot", replyText, imagePath);
   } catch (err) {
