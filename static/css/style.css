@@ -1,5 +1,6 @@
 /* Global Styles */
-html, body {
+html,
+body {
   height: 100%;
   margin: 0;
   padding: 0;
@@ -7,7 +8,7 @@ html, body {
 
 body {
   background: #f7f7f7;
-  font-family: 'Roboto', sans-serif;
+  font-family: "Roboto", sans-serif;
 }
 
 /* Index Page Styles */
@@ -156,7 +157,7 @@ form {
 input[type="text"] {
   flex: 1;
   padding: 10px;
-  border: 1px solid #ddd;
+
   border-radius: 8px;
   font-size: 1rem;
 }
@@ -164,7 +165,7 @@ input[type="text"] {
 button {
   padding: 10px 20px;
   border: none;
-  background: #007bff;
+  background: #191919;
   color: #fff;
   border-radius: 8px;
   font-size: 1rem;
