@@ -47,7 +47,9 @@ async function sendMessage(isInitial = false) {
 
     // 응답 파싱
     const replyText = data.reply || "응답을 받지 못했습니다.";
-    const imagePath = data.image ? `/static/images/chatbot/${data.image}` : null;
+    const imagePath = data.image
+      ? `/static/images/chatbot/${data.image}`
+      : null;
 
     appendMessage("bot", replyText, imagePath);
   } catch (err) {
@@ -114,6 +116,14 @@ if (sendBtn) {
   sendBtn.addEventListener("click", () => sendMessage());
 }
 
+// 뒤로가기 버튼
+const backButton = document.getElementById("back-button");
+if (backButton) {
+  backButton.addEventListener("click", () => {
+    window.history.back();
+  });
+}
+
 // 모달 열기/닫기
 function openModal(modalId) {
   const modal = document.getElementById(modalId);
@@ -160,7 +170,11 @@ window.addEventListener("load", () => {
   console.log("페이지 로드 완료");
 
   setTimeout(() => {
-    if (chatLog && chatLog.childElementCount === 0) {
+    // 뒤로가기 버튼을 제외한 실제 메시지가 있는지 확인
+    const messageCount = chatLog
+      ? chatLog.querySelectorAll(".message").length
+      : 0;
+    if (chatLog && messageCount === 0) {
       console.log("초기 메시지 요청");
       sendMessage(true);
     }
