@@ -1,97 +1,16 @@
 """
-🎯 챗봇 서비스 - 구현 파일
+🎯 챗봇 서비스 - RAG 기반 대화형 AI 구현
 
-이 파일은 챗봇의 핵심 AI 로직을 담당합니다.
-아래 아키텍처를 참고하여 직접 설계하고 구현하세요.
-
-📐 시스템 아키텍처:
-
-┌─────────────────────────────────────────────────────────┐
-│ 1. 초기화 단계 (ChatbotService.__init__)                  │
-├─────────────────────────────────────────────────────────┤
-│  - OpenAI Client 생성                                    │
-│  - ChromaDB 연결 (벡터 데이터베이스)                       │
-│  - LangChain Memory 초기화 (대화 기록 관리)               │
-│  - Config 파일 로드                                       │
-└─────────────────────────────────────────────────────────┘
-                            ↓
-┌─────────────────────────────────────────────────────────┐
-│ 2. RAG 파이프라인 (generate_response 내부)               │
-├─────────────────────────────────────────────────────────┤
-│                                                          │
-│  사용자 질문 "학식 추천해줘"                              │
-│       ↓                                                  │
-│  [_create_embedding()]                                   │
-│       ↓                                                  │
-│  질문 벡터: [0.12, -0.34, ..., 0.78]  (3072차원)        │
-│       ↓                                                  │
-│  [_search_similar()]  ← ChromaDB 검색                    │
-│       ↓                                                  │
-│  검색 결과: "학식은 곤자가가 맛있어" (유사도: 0.87)        │
-│       ↓                                                  │
-│  [_build_prompt()]                                       │
-│       ↓                                                  │
-│  최종 프롬프트 = 시스템 설정 + RAG 컨텍스트 + 질문        │
-└─────────────────────────────────────────────────────────┘
-                            ↓
-┌─────────────────────────────────────────────────────────┐
-│ 3. LLM 응답 생성                                         │
-├─────────────────────────────────────────────────────────┤
-│  OpenAI GPT-4 API 호출                                   │
-│       ↓                                                  │
-│  "학식은 곤자가에서 먹는 게 제일 좋아! 돈까스가 인기야"    │
-│       ↓                                                  │
-│  [선택: 이미지 검색]                                      │
-│       ↓                                                  │
-│  응답 반환: {reply: "...", image: "..."}                 │
-└─────────────────────────────────────────────────────────┘
-                            ↓
-┌─────────────────────────────────────────────────────────┐
-│ 4. 메모리 저장 (LangChain Memory)                        │
-├─────────────────────────────────────────────────────────┤
-│  대화 기록에 질문-응답 저장                               │
-│  다음 대화에서 컨텍스트로 활용                            │
-└─────────────────────────────────────────────────────────┘
-
-
-💡 핵심 구현 과제:
-
-1. **Embedding 생성**
-   - OpenAI API를 사용하여 텍스트를 벡터로 변환
-   - 모델: text-embedding-3-large (3072차원)
-
-2. **RAG 검색 알고리즘** ⭐ 가장 중요!
-   - ChromaDB에서 유사 벡터 검색
-   - 유사도 계산: similarity = 1 / (1 + distance)
-   - threshold 이상인 문서만 선택
-
-3. **LLM 프롬프트 설계**
-   - 시스템 프롬프트 (캐릭터 설정)
-   - RAG 컨텍스트 통합
-   - 대화 기록 포함
-
-4. **대화 메모리 관리**
-   - LangChain의 ConversationSummaryBufferMemory 사용
-   - 대화가 길어지면 자동으로 요약
-
-
-📚 참고 문서:
-- ARCHITECTURE.md: 시스템 아키텍처 상세 설명
-- IMPLEMENTATION_GUIDE.md: 단계별 구현 가이드
-- README.md: 프로젝트 개요
-
-
-⚠️ 주의사항:
-- 이 파일의 구조는 가이드일 뿐입니다
-- 자유롭게 재설계하고 확장할 수 있습니다
-- 단, generate_response() 함수 시그니처는 유지해야 합니다
-  (app.py에서 호출하기 때문)
+이 파일은 서강대학교 신입생 도우미 챗봇 '알로(ARO)'의 핵심 AI 로직을 담당합니다.
+OpenAI API, ChromaDB, RAG(Retrieval-Augmented Generation)를 활용한 지능형 응답 생성 시스템입니다.
 """
 
 import os
 from pathlib import Path
 from dotenv import load_dotenv
 import json
+from openai import OpenAI
+import chromadb
 
 # 환경변수 로드
 load_dotenv()
@@ -102,350 +21,444 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 class ChatbotService:
     """
-    챗봇 서비스 클래스
+    RAG 기반 챗봇 서비스 클래스
     
-    이 클래스는 챗봇의 모든 AI 로직을 캡슐화합니다.
-    
-    주요 책임:
-    1. OpenAI API 관리
-    2. ChromaDB 벡터 검색
-    3. LangChain 메모리 관리
-    4. 응답 생성 파이프라인
-    
-    직접 구현해야 할 메서드:
-    - __init__: 모든 구성 요소 초기화
-    - _load_config: 설정 파일 로드
-    - _init_chromadb: 벡터 데이터베이스 초기화
-    - _create_embedding: 텍스트 → 벡터 변환
-    - _search_similar: RAG 검색 수행 (핵심!)
-    - _build_prompt: 프롬프트 구성
-    - generate_response: 최종 응답 생성 (모든 로직 통합)
+    주요 기능:
+    - OpenAI Embedding API를 통한 벡터 생성
+    - ChromaDB를 이용한 유사도 검색 (RAG)
+    - GPT-4o-mini를 통한 응답 생성
+    - 텍스트 + 이미지 멀티모달 응답
     """
     
     def __init__(self):
         """
-        챗봇 서비스 초기화
+        ChatbotService 초기화
         
-        TODO: 다음 구성 요소들을 초기화하세요
-        
-        1. Config 로드
-           - config/chatbot_config.json 파일 읽기
-           - 챗봇 이름, 설명, 시스템 프롬프트 등
-        
-        2. OpenAI Client
-           - API 키: os.getenv("OPENAI_API_KEY")
-           - from openai import OpenAI
-           - self.client = OpenAI(api_key=...)
-        
-        3. ChromaDB
-           - 텍스트 임베딩 컬렉션 연결
-           - 경로: static/data/chatbot/chardb_embedding
-           - self.collection = ...
-        
-        4. LangChain Memory (선택)
-           - ConversationSummaryBufferMemory
-           - 대화 기록 관리
-           - self.memory = ...
-        
-        힌트:
-        - ChromaDB: import chromadb
-        - LangChain: from langchain.memory import ConversationSummaryBufferMemory
+        초기화 순서:
+        1. OpenAI Client 생성
+        2. ChromaDB PersistentClient 생성
+        3. 텍스트 컬렉션 생성/로드
+        4. 이미지 컬렉션 생성/로드
+        5. 데이터 로드 (최초 1회 또는 업데이트 시)
         """
-        print("[ChatbotService] 초기화 중... ")
+        print("=" * 60)
+        print("[ChatbotService] 초기화 시작...")
+        print("=" * 60)
         
-        # 여기에 초기화 코드 작성
-        self.config = {}
-        self.client = None
-        self.collection = None
-        self.memory = None
+        # 1. OpenAI Client 초기화
+        api_key = os.getenv("OPENAI_API_KEY")
+        if not api_key or api_key == "your_openai_api_key_here":
+            raise ValueError("⚠️ OPENAI_API_KEY 환경 변수를 설정해주세요!")
         
-        print("[ChatbotService] 초기화 완료")
+        self.client = OpenAI(api_key=api_key)
+        print("✅ OpenAI Client 초기화 완료")
+        
+        # 2. ChromaDB 경로 설정
+        db_path = BASE_DIR / "static" / "data" / "chatbot" / "chardb_embedding"
+        db_path.mkdir(parents=True, exist_ok=True)
+        print(f"📁 ChromaDB 경로: {db_path}")
+        
+        # 3. ChromaDB PersistentClient 초기화
+        self.chroma_client = chromadb.PersistentClient(path=str(db_path))
+        print("✅ ChromaDB Client 초기화 완료")
+        
+        # 4. 텍스트 컬렉션 생성/로드
+        self.text_collection = self.chroma_client.get_or_create_collection(
+            name="chatbot_knowledge",
+            metadata={"hnsw:space": "cosine"}
+        )
+        print("✅ 텍스트 컬렉션 로드 완료")
+        
+        # 5. 이미지 컬렉션 생성/로드
+        self.image_collection = self.chroma_client.get_or_create_collection(
+            name="chatbot_images",
+            metadata={"hnsw:space": "cosine"}
+        )
+        print("✅ 이미지 컬렉션 로드 완료")
+        
+        # 6. 설정 로드
+        self.config = self._load_config()
+        print(f"✅ 챗봇 설정 로드 완료: {self.config.get('name', 'Unknown')}")
+        
+        # 7. 데이터 로드 (최초 실행 시)
+        if self.text_collection.count() == 0:
+            print("📚 텍스트 데이터 로드 중...")
+            self._load_text_data()
+        else:
+            print(f"✅ 기존 텍스트 데이터 로드 완료: {self.text_collection.count()}개")
+        
+        if self.image_collection.count() == 0:
+            print("🖼️  이미지 메타데이터 로드 중...")
+            self._load_image_metadata()
+        else:
+            print(f"✅ 기존 이미지 데이터 로드 완료: {self.image_collection.count()}개")
+        
+        print("=" * 60)
+        print("[ChatbotService] 초기화 완료! 🎉")
+        print("=" * 60)
     
     
-    def _load_config(self):
+    def _load_config(self) -> dict:
         """
-        설정 파일 로드
+        챗봇 설정 파일 로드
         
-        TODO: config/chatbot_config.json 읽어서 반환
-        
-        반환값 예시:
-        {
-            "name": "김서강",
-            "character": {...},
-            "system_prompt": {...}
-        }
+        Returns:
+            dict: 챗봇 설정 정보
         """
-        pass
-    
-    
-    def _init_chromadb(self):
-        """
-        ChromaDB 초기화 및 컬렉션 반환
-        
-        TODO: 
-        1. PersistentClient 생성
-        2. 컬렉션 가져오기 (이름: "rag_collection")
-        3. 컬렉션 반환
-        
-        힌트:
-        - import chromadb
-        - db_path = BASE_DIR / "static/data/chatbot/chardb_embedding"
-        - client = chromadb.PersistentClient(path=str(db_path))
-        - collection = client.get_collection(name="rag_collection")
-        """
-        pass
+        try:
+            config_path = BASE_DIR / "config" / "chatbot_config.json"
+            
+            with open(config_path, 'r', encoding='utf-8') as f:
+                config = json.load(f)
+            
+            return config
+        except Exception as e:
+            print(f"⚠️ 설정 파일 로드 실패: {e}")
+            return {
+                "name": "챗봇",
+                "system_prompt": {
+                    "base": "당신은 친절한 AI 어시스턴트입니다."
+                }
+            }
     
     
     def _create_embedding(self, text: str) -> list:
         """
-        텍스트를 임베딩 벡터로 변환
+        텍스트를 OpenAI Embedding API를 통해 벡터로 변환
         
         Args:
-            text (str): 임베딩할 텍스트
+            text: 임베딩할 텍스트
         
         Returns:
-            list: 3072차원 벡터 (text-embedding-3-large 모델)
-        
-        TODO:
-        1. OpenAI API 호출
-        2. embeddings.create() 사용
-        3. 벡터 반환
-        
-        힌트:
-        - response = self.client.embeddings.create(
-        -     input=[text],
-        -     model="text-embedding-3-large"
-        - )
-        - return response.data[0].embedding
+            임베딩 벡터 (list of float, 1536차원)
         """
-        pass
+        try:
+            response = self.client.embeddings.create(
+                model="text-embedding-3-small",  # 1536차원, 비용 효율적
+                input=text
+            )
+            return response.data[0].embedding
+        except Exception as e:
+            print(f"❌ Embedding 생성 실패: {e}")
+            return None
     
     
-    def _search_similar(self, query: str, threshold: float = 0.45, top_k: int = 5):
+    def _load_text_data(self):
         """
-        RAG 검색: 유사한 문서 찾기 (핵심 메서드!)
+        static/data/chatbot/chardb_text/ 폴더의 모든 텍스트 파일을 읽어
+        임베딩을 생성하고 ChromaDB에 저장
+        """
+        text_dir = BASE_DIR / "static" / "data" / "chatbot" / "chardb_text"
+        
+        if not text_dir.exists():
+            print(f"⚠️ 텍스트 데이터 폴더가 없습니다: {text_dir}")
+            return
+        
+        documents = []
+        metadatas = []
+        ids = []
+        
+        # 모든 .txt 파일 읽기
+        txt_files = list(text_dir.glob("*.txt"))
+        print(f"📄 {len(txt_files)}개의 텍스트 파일 발견")
+        
+        for txt_file in txt_files:
+            try:
+                with open(txt_file, 'r', encoding='utf-8') as f:
+                    content = f.read()
+                
+                # QA 쌍으로 분리 (Q:... A:... 형식)
+                qa_pairs = content.split('\n\n')
+                
+                for idx, qa in enumerate(qa_pairs):
+                    if not qa.strip():
+                        continue
+                    
+                    # 문서 ID 생성
+                    doc_id = f"{txt_file.stem}_{idx}"
+                    
+                    # 임베딩 생성
+                    embedding = self._create_embedding(qa)
+                    if not embedding:
+                        continue
+                    
+                    # ChromaDB에 추가
+                    self.text_collection.add(
+                        embeddings=[embedding],
+                        documents=[qa],
+                        metadatas=[{
+                            "source": txt_file.name,
+                            "type": "qa",
+                            "index": idx
+                        }],
+                        ids=[doc_id]
+                    )
+                    
+                    documents.append(qa)
+                    metadatas.append({"source": txt_file.name})
+                    ids.append(doc_id)
+                    
+            except Exception as e:
+                print(f"❌ 파일 로드 실패 ({txt_file.name}): {e}")
+                continue
+        
+        print(f"✅ {len(documents)}개의 텍스트 문서 로드 완료")
+    
+    
+    def _load_image_metadata(self):
+        """
+        image_metadata.json 파일을 읽어 이미지 설명+키워드로
+        임베딩을 생성하고 ChromaDB에 저장
+        """
+        metadata_path = BASE_DIR / "static" / "data" / "chatbot" / "image_metadata.json"
+        
+        if not metadata_path.exists():
+            print(f"⚠️ 이미지 메타데이터 파일이 없습니다: {metadata_path}")
+            return
+        
+        try:
+            with open(metadata_path, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+            
+            images = data.get("images", [])
+            print(f"🖼️  {len(images)}개의 이미지 메타데이터 발견")
+            
+            for img in images:
+                filename = img.get("filename")
+                description = img.get("description", "")
+                keywords = img.get("keywords", [])
+                category = img.get("category", "general")
+                
+                # 설명 + 키워드를 결합하여 임베딩 생성
+                combined_text = f"{description} {' '.join(keywords)}"
+                embedding = self._create_embedding(combined_text)
+                
+                if not embedding:
+                    continue
+                
+                # ChromaDB에 추가
+                self.image_collection.add(
+                    embeddings=[embedding],
+                    documents=[combined_text],
+                    metadatas=[{
+                        "filename": filename,
+                        "description": description,
+                        "category": category
+                    }],
+                    ids=[filename]
+                )
+            
+            print(f"✅ {len(images)}개의 이미지 메타데이터 로드 완료")
+            
+        except Exception as e:
+            print(f"❌ 이미지 메타데이터 로드 실패: {e}")
+    
+    
+    def _search_similar(self, query: str, top_k: int = 3) -> list:
+        """
+        쿼리와 유사한 텍스트 문서를 ChromaDB에서 검색
         
         Args:
-            query (str): 검색 질의
-            threshold (float): 유사도 임계값 (0.3-0.5 권장)
-            top_k (int): 검색할 문서 개수
+            query: 사용자 질문
+            top_k: 반환할 문서 개수
         
         Returns:
-            tuple: (document, similarity, metadata) 또는 (None, None, None)
-        
-        TODO: RAG 검색 알고리즘 구현
-        
-        1. 쿼리 임베딩 생성
-           query_embedding = self._create_embedding(query)
-        
-        2. ChromaDB 검색
-           results = self.collection.query(
-               query_embeddings=[query_embedding],
-               n_results=top_k,
-               include=["documents", "distances", "metadatas"]
-           )
-        
-        3. 유사도 계산 및 필터링
-           for doc, dist, meta in zip(...):
-               similarity = 1 / (1 + dist)  ← 유사도 공식!
-               if similarity >= threshold:
-                   ...
-        
-        4. 가장 유사한 문서 반환
-           return (best_document, best_similarity, metadata)
-        
-        
-        💡 핵심 개념:
-        
-        - Distance vs Similarity
-          · ChromaDB는 "거리(distance)"를 반환 (작을수록 유사)
-          · 우리는 "유사도(similarity)"로 변환 (클수록 유사)
-          · 변환 공식: similarity = 1 / (1 + distance)
-        
-        - Threshold
-          · 0.3: 매우 느슨한 매칭 (관련성 낮아도 OK)
-          · 0.45: 적당한 매칭 (추천!)
-          · 0.7: 매우 엄격한 매칭 (정확한 답만)
-        
-        - Top K
-          · 5-10개 정도 검색
-          · 그 중 threshold 넘는 것만 사용
-        
-        
-        🐛 디버깅 팁:
-        - print()로 검색 결과 확인
-        - 유사도 값 확인 (너무 낮으면 threshold 조정)
-        - 검색된 문서 내용 확인
+            유사한 문서 리스트 (list of str)
         """
-        pass
+        try:
+            # 쿼리 임베딩 생성
+            query_embedding = self._create_embedding(query)
+            if not query_embedding:
+                return []
+            
+            # ChromaDB 유사도 검색
+            results = self.text_collection.query(
+                query_embeddings=[query_embedding],
+                n_results=top_k
+            )
+            
+            # 결과 파싱
+            documents = []
+            if results and results['documents'] and len(results['documents']) > 0:
+                documents = results['documents'][0]
+            
+            return documents
+            
+        except Exception as e:
+            print(f"❌ 텍스트 검색 실패: {e}")
+            return []
     
     
-    def _build_prompt(self, user_message: str, context: str = None, username: str = "사용자"):
+    def _search_similar_image(self, query: str, top_k: int = 2) -> str:
         """
-        LLM 프롬프트 구성
+        쿼리와 유사한 이미지를 ChromaDB에서 검색
         
         Args:
-            user_message (str): 사용자 메시지
-            context (str): RAG 검색 결과 (선택)
-            username (str): 사용자 이름
+            query: 사용자 질문
+            top_k: 검색할 후보 개수
         
         Returns:
-            str: 최종 프롬프트
-        
-        TODO:
-        1. 시스템 프롬프트 가져오기 (config에서)
-        2. RAG 컨텍스트 포함 여부 결정
-        3. 대화 기록 포함 (선택)
-        4. 최종 프롬프트 문자열 반환
-        
-        프롬프트 예시:
-        ```
-        당신은 서강대학교 선배 김서강입니다.
-        신입생들에게 학교 생활을 알려주는 역할을 합니다.
-        
-        [참고 정보]  ← RAG 컨텍스트가 있을 때만
-        학식은 곤자가가 맛있어. 돈까스가 인기야.
-        
-        사용자: 학식 추천해줘
-        ```
+            가장 유사한 이미지 파일명 (str) 또는 None
         """
-        pass
+        try:
+            # 쿼리 임베딩 생성
+            query_embedding = self._create_embedding(query)
+            if not query_embedding:
+                return None
+            
+            # ChromaDB 이미지 유사도 검색
+            results = self.image_collection.query(
+                query_embeddings=[query_embedding],
+                n_results=top_k
+            )
+            
+            # 가장 유사한 이미지 반환
+            if results and results['metadatas'] and len(results['metadatas'][0]) > 0:
+                best_match = results['metadatas'][0][0]
+                filename = best_match.get('filename')
+                
+                if filename:
+                    print(f"🖼️  이미지 검색 결과: {filename}")
+                    return filename
+            
+            return None
+            
+        except Exception as e:
+            print(f"❌ 이미지 검색 실패: {e}")
+            return None
+    
+    
+    def _build_prompt(self, user_message: str, context_docs: list) -> str:
+        """
+        시스템 프롬프트 + RAG 컨텍스트 + 사용자 메시지를 결합하여
+        최종 프롬프트 생성
+        
+        Args:
+            user_message: 사용자 메시지
+            context_docs: RAG 검색 결과 문서 리스트
+        
+        Returns:
+            최종 프롬프트 문자열
+        """
+        system_prompt_base = self.config.get("system_prompt", {}).get("base", "")
+        
+        # RAG 컨텍스트 포맷팅
+        context = ""
+        if context_docs:
+            context = "\n\n".join([f"[참고 {i+1}]\n{doc}" for i, doc in enumerate(context_docs)])
+        
+        # 최종 프롬프트
+        if context:
+            final_prompt = f"""
+{system_prompt_base}
+
+다음은 참고할 수 있는 정보입니다:
+{context}
+
+사용자 질문: {user_message}
+
+위 정보를 바탕으로 친절하고 구체적으로 답변해주세요.
+"""
+        else:
+            final_prompt = f"""
+{system_prompt_base}
+
+사용자 질문: {user_message}
+
+친절하고 구체적으로 답변해주세요.
+"""
+        
+        return final_prompt
     
     
     def generate_response(self, user_message: str, username: str = "사용자") -> dict:
         """
-        사용자 메시지에 대한 챗봇 응답 생성
+        최종 응답 생성: RAG 검색 → 프롬프트 구성 → LLM API 호출 → 이미지 검색
         
         Args:
-            user_message (str): 사용자 입력
-            username (str): 사용자 이름
+            user_message: 사용자 메시지
+            username: 사용자 이름
         
         Returns:
-            dict: {
-                'reply': str,       # 챗봇 응답 텍스트
-                'image': str|None   # 이미지 경로 (선택)
+            {
+                "reply": str,        # 챗봇 텍스트 응답
+                "image": str | None  # 이미지 파일명 (있는 경우)
             }
-        
-        
-        TODO: 전체 응답 생성 파이프라인 구현
-        
-        
-        ═══════════════════════════════════════════════════
-        📋 구현 단계
-        ═══════════════════════════════════════════════════
-        
-        [1단계] 초기 메시지 처리
-        
+        """
+        try:
+            # [1단계] 초기화 메시지 처리
             if user_message.strip().lower() == "init":
-                # 첫 인사말 반환
-                bot_name = self.config.get('name', '챗봇')
+                greeting = self.config.get('greeting', '안녕하세요!')
                 return {
-                    'reply': f"안녕! 나는 {bot_name}이야.",
+                    'reply': greeting,
                     'image': None
                 }
-        
-        
-        [2단계] RAG 검색 수행
-        
-            context, similarity, metadata = self._search_similar(
-                query=user_message,
-                threshold=0.45,
-                top_k=5
-            )
             
-            has_context = (context is not None)
-        
-        
-        [3단계] 프롬프트 구성
-        
-            prompt = self._build_prompt(
-                user_message=user_message,
-                context=context,
-                username=username
-            )
-        
-        
-        [4단계] LLM API 호출
-        
+            print("\n" + "=" * 60)
+            print(f"[USER] {username}: {user_message}")
+            
+            # [2단계] 텍스트 RAG 검색
+            print(f"🔍 RAG 검색 중...")
+            context_docs = self._search_similar(user_message, top_k=3)
+            
+            if context_docs:
+                print(f"✅ {len(context_docs)}개의 관련 문서 발견")
+            else:
+                print(f"ℹ️  관련 문서 없음 - 일반 대화 모드")
+            
+            # [3단계] 이미지 RAG 검색
+            print(f"🖼️  이미지 검색 중...")
+            image_filename = self._search_similar_image(user_message, top_k=2)
+            
+            # [4단계] 프롬프트 구성
+            prompt = self._build_prompt(user_message, context_docs)
+            
+            # [5단계] OpenAI Chat Completions API 호출
+            print(f"🤖 LLM API 호출 중...")
+            system_prompt = self.config.get("system_prompt", {}).get("base", "")
+            
             response = self.client.chat.completions.create(
-                model="gpt-4o-mini",  # 또는 gpt-4
+                model="gpt-4o-mini",
                 messages=[
-                    {"role": "system", "content": "시스템 프롬프트"},
-                    {"role": "user", "content": prompt}
+                    {
+                        "role": "system",
+                        "content": system_prompt
+                    },
+                    {
+                        "role": "user",
+                        "content": prompt
+                    }
                 ],
                 temperature=0.7,
-                max_tokens=500
+                max_tokens=500,
+                top_p=0.9
             )
             
+            # [6단계] 응답 추출
             reply = response.choices[0].message.content
-        
-        
-        [5단계] 메모리 저장 (선택)
-        
-            if self.memory:
-                self.memory.save_context(
-                    {"input": user_message},
-                    {"output": reply}
-                )
-        
-        
-        [6단계] 응답 반환
-        
-            return {
-                'reply': reply,
-                'image': None  # 이미지 검색 로직 추가 가능
+            
+            print(f"✅ 응답 생성 완료")
+            print(f"[BOT] {reply}")
+            if image_filename:
+                print(f"🖼️  이미지 첨부: {image_filename}")
+            print("=" * 60 + "\n")
+            
+            # [7단계] 결과 반환
+            result = {
+                "reply": reply,
+                "image": image_filename
             }
-        
-        
-        ═══════════════════════════════════════════════════
-        💡 핵심 포인트
-        ═══════════════════════════════════════════════════
-        
-        1. RAG 활용
-           - 검색 결과가 있으면 프롬프트에 포함
-           - 없으면 일반 대화 모드
-        
-        2. 에러 처리
-           - try-except로 API 오류 처리
-           - 실패 시 기본 응답 반환
-        
-        3. 로깅
-           - 각 단계마다 print()로 상태 출력
-           - 디버깅에 매우 유용!
-        
-        4. 확장성
-           - 이미지 검색 로직 추가 가능
-           - 감정 분석 추가 가능
-           - 다중 언어 지원 가능
-        
-        
-        ═══════════════════════════════════════════════════
-        🐛 디버깅 예시
-        ═══════════════════════════════════════════════════
-        
-        print(f"\n{'='*50}")
-        print(f"[USER] {username}: {user_message}")
-        print(f"[RAG] Context found: {has_context}")
-        if has_context:
-            print(f"[RAG] Similarity: {similarity:.4f}")
-            print(f"[RAG] Context: {context[:100]}...")
-        print(f"[LLM] Calling API...")
-        print(f"[BOT] {reply}")
-        print(f"{'='*50}\n")
-        """
-        
-        # 여기에 전체 파이프라인 구현
-        # 위의 단계를 참고하여 자유롭게 설계하세요
-        
-        try:
-            # 구현 시작
-            pass
+            
+            return result
             
         except Exception as e:
-            print(f"[ERROR] 응답 생성 실패: {e}")
+            print(f"❌ 응답 생성 실패: {e}")
+            import traceback
+            traceback.print_exc()
+            
             return {
-                'reply': "죄송해요, 일시적인 오류가 발생했어요. 다시 시도해주세요.",
-                'image': None
+                "reply": "죄송해요, 지금은 답변하기 어려워요. 😅 잠시 후 다시 시도해주세요!",
+                "image": None
             }
 
 
